@@ -1,0 +1,106 @@
+<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta name=apple-mobile-web-app-capable content=yes><title>SoundCal</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:530px;background:#f2f4f7;color:#13263c;font:16px/1.45 system-ui;padding:22px 15px 70px}h1{letter-spacing:-1.6px;margin:3px 0 16px}small{color:#48647c;font-weight:600}section,details{background:white;border-radius:20px;margin:13px 0;padding:16px}button,select{background:#e8f0fa;color:#1153a4;border:0;border-radius:12px;padding:12px;font:600 16px system-ui;min-height:46px}button{cursor:pointer}button:disabled{opacity:.5}#mic,#take{width:100%;background:#1161cb;color:white}header{background:#102238;color:white;border-radius:22px;padding:18px}strong{font-size:38px;font-variant-numeric:tabular-nums}canvas{width:100%;height:75px}header div{font-size:13px;color:#b8cce1;margin:7px 0}article{display:flex;align-items:center;justify-content:space-between;margin:9px 0;gap:6px}summary,b{font-weight:650}p{margin:9px 0}#note{color:#97501a;font-size:14px}#list button{font-size:14px;min-width:85px}label{display:block;margin:12px 0}input{width:19px;height:19px;vertical-align:middle}select{max-width:100%}
+</style>
+<style>progress{width:100%;accent-color:#35d5b9}h2{font-size:21px;margin:6px 0}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:9px 1px;border-bottom:1px solid #e7edf4}td:first-child,th:first-child{text-align:left}tr.active{background:#d8fff3}#result{white-space:pre-line}#clock{float:right;color:#75efcf;font-size:21px}#msg{color:#235679}#take{margin-top:12px}summary{cursor:pointer}</style>
+<small>HW-Q950T　 /　 DOLBY ATMOS　 /　 V2</small><h1>SoundCal</h1>
+<details open><summary>Vor dem Start</summary><p>Video „Dolby Atmos E-AC-3 9.1.6“ am TV bei 00:00 pausieren. Die Lautstärke vorab leise und angenehm einstellen. iPhone auf Ohrhöhe fixieren, Mikrofon frei halten.</p><p>Mikrofon starten. Dann gleichzeitig am TV auf Play und hier auf Start tippen. Die ersten 10 Sekunden ruhig bleiben. Safari geöffnet lassen, weder pausieren noch spulen. Bei Unterbrechung die Reihe neu beginnen.</p><p>Nur bei bestätigtem Atmos und getrennter Wiedergabe auswerten. Für Nachher dieselbe Position, Ausrichtung und Lautstärke verwenden.</p></details>
+<article><select id=seat><option>Mitte</option><option>Links</option><option>Rechts</option></select><select id=run><option>Vorher</option><option>Nachher</option></select></article>
+<header><b id=clock>00:00</b><strong id=db>—</strong> dBFS
+<canvas id=plot width=600 height=120></canvas><div>40 Hz　　　 160　　　 630　　　 2,5k　　　 10k</div>
+<progress id=bar max=992 value=0></progress><h2 id=phase>Bereit für 16 Signale</h2>
+<div id=statusText>Lokale Messung · keine Audioaufzeichnung</div><button id=mic>Mikrofon starten</button></header>
+<button id=take disabled>Mit Video starten · 16:32</button><p id=msg></p>
+<section><h2>Empfehlungen</h2><div id=result></div></section>
+<section><h2>Pegel am Hörplatz</h2><small>dBFS · aktiv markiert · ! bedeutet unbrauchbar</small><table><thead><tr><th>Signal</th><th>Vorher</th><th>Nachher</th></tr></thead><tbody id=list></tbody></table><p><button id=export>Messwerte als CSV</button></p></section>
+<details><summary>Wie wird ausgewertet?</summary><p>Die Uhr läuft unabhängig vom TV. Sekunden 3–10 dienen der Raumruhe. Pro Minute werden Sekunden 30–55 der Videozeit ausgewertet. Mindestens 80 % der Stichproben, mindestens 10 dB Abstand zur Ruhe, kein Clipping und höchstens 5 dB Streuung zwischen dem 10. und 90. Perzentil sind erforderlich.</p><p>Die App vergleicht den Median je Signal mit dem Mittel der beiden Frontwerte. Ab 2 dB Differenz eine Stufe probieren und prüfen. Bei mehr als 3 dB Unterschied im Paar zuerst die Aufstellung prüfen. Die Stufen entsprechen nicht zwingend dB. Unbekannte Mikrofonautomatik und Deckenreflexionen können die Ergebnisse verfälschen.</p><p>Wide, Surround seitlich und Top Mitte dienen zur Kontrolle der Wiedergabe. Die Zuordnung zu den Reglern der 9.1.4-Bar ist nicht eindeutig. Der Subwoofer erfordert eine separate Bassmessung. Keine absoluten Schalldruckwerte. Daten bleiben in diesem Browser.</p></details>
+<script>
+const $=s=>document.getElementById(s),ctx=$('plot').getContext('2d')
+const names=['Raumruhe','Front links','Front rechts','Center','Subwoofer','Wide links','Wide rechts','Seite links','Seite rechts','Rear links','Rear rechts','Oben vorn L','Oben vorn R','Oben Mitte L','Oben Mitte R','Oben hinten L','Oben hinten R']
+let ac,stream,an,level,peak,frame,proc=false,busy=false,start,timer,lock,series={},data={},bins,active=-1,last,unknown
+try{data=JSON.parse(localStorage.getItem('atmos2')||'{}')}catch{}
+const key=(r=$('run').value)=>$('seat').value+r
+const time=s=>[Math.floor(s/60),Math.floor(s%60)].map(n=>String(n).padStart(2,'0')).join(':')
+function evaluate(v){
+if(!v.done)return 'Nach dem vollständigen Durchlauf erscheinen hier die Hinweise für die Fernbedienung.'
+if(v.proc)return 'Mikrofonfilter aktiv. Keine verlässliche Korrektur möglich.'
+if(!Number.isFinite(v[1]+v[2]))return 'Frontreferenz fehlt. Messung wiederholen.'
+if(Math.abs(v[1]-v[2])>3)return 'Front links und rechts weichen stark ab. Sitzposition und Ausrichtung prüfen.'
+let ref=(v[1]+v[2])/2
+return (v.unknown?'Mikrofonautomatik unbekannt. Nur als Tendenz lesen.\n\n':'')+[['Center',3,3],['Rear',9,10],['Front Top',11,12],['Rear Top',15,16]].map(([label,a,b])=>{
+let d=(v[a]+v[b])/2-ref
+return label+' · '+(!Number.isFinite(d)?'Messung prüfen':Math.abs(v[a]-v[b])>3?'Aufstellung prüfen':(d>0?'+':'')+d.toFixed(1)+' dB → '+(Math.abs(d)<2?'lassen':d>0?'1 Stufe senken':'1 Stufe erhöhen'))
+}).join('\n\n')
+}
+function render(){
+for(let id of ['seat','run','export'])$(id).disabled=busy
+$('take').disabled=!an
+$('take').textContent=busy?'Messung abbrechen':'Mit Video starten · 16:32'
+$('mic').disabled=busy
+$('result').textContent=evaluate(data[key()]||{})
+$('list').innerHTML=names.map((n,i)=>'<tr class="'+(active===i?'active':'')+'"><td>'+n+'</td>'+['Vorher','Nachher'].map(r=>{
+let x=data[key(r)]?.[i];return '<td>'+(typeof x==='number'?x.toFixed(1):x??'—')+'</td>'}).join('')+'</tr>').join('')
+}
+function stop(){cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());ac?.close();an=null;$('db').textContent='—';$('mic').textContent='Mikrofon starten';render()}
+$('mic').onclick=async()=>{
+if(an){stop();return}
+$('mic').disabled=true
+try{
+ac=new AudioContext();await ac.resume()
+stream=await navigator.mediaDevices.getUserMedia({audio:{autoGainControl:false,noiseSuppression:false,echoCancellation:false}})
+let track=stream.getAudioTracks()[0],s=track.getSettings(),flags=[s.autoGainControl,s.noiseSuppression,s.echoCancellation]
+proc=flags.includes(true);unknown=flags.includes(undefined)
+$('statusText').textContent=proc?'Audiofilter aktiv · nur Orientierung':flags.includes(undefined)?'Automatik unbekannt · nur Orientierung':'Audiofilter laut Browser aus'
+an=ac.createAnalyser();an.fftSize=8192;ac.createMediaStreamSource(stream).connect(an)
+let buf=new Float32Array(8192),freq=new Float32Array(4096)
+function draw(){
+an.getFloatTimeDomainData(buf);let p=0;peak=0;for(let x of buf){p+=x*x;peak=Math.max(peak,Math.abs(x))}
+level=10*Math.log10(p/buf.length+1e-12);$('db').textContent=level.toFixed(1)
+an.getFloatFrequencyData(freq);ctx.clearRect(0,0,600,120);ctx.fillStyle='#69dfcc'
+for(let i=0;i<60;i++){let k=j=>Math.round(40*250**(j/60)*8192/ac.sampleRate),h=Math.max(...freq.subarray(k(i),Math.max(k(i)+1,k(i+1))))+110;ctx.fillRect(i*10,120,7,-Math.max(1,h))}
+frame=requestAnimationFrame(draw)}
+draw();$('mic').textContent='Mikrofon stoppen'
+}catch(e){stop();$('statusText').textContent='Safari über HTTPS öffnen und Mikrofon erlauben.'}finally{$('mic').disabled=false}}
+function finish(ok){
+busy=false;clearInterval(timer);lock?.release().catch(()=>{});active=-1
+series.done=ok
+$('phase').textContent=ok?'Messung abgeschlossen':'Unterbrochen'
+$('msg').textContent=ok?'Messreihe beendet. Prüfe die markierten Werte.':'Bitte Video auf 00:00 zurücksetzen.'
+try{localStorage.setItem('atmos2',JSON.stringify(data))}catch{$('msg').textContent='Speichern fehlgeschlagen. CSV sichern.'}
+stop()
+}
+function score(a,i,noise){
+if(a.length<(i?200:56)||a.some(x=>x[1]>=.98))return '!'
+let b=a.map(x=>x[0]).sort((a,b)=>a-b),q=f=>b[Math.floor(b.length*f)],m=q(.5)
+if(!Number.isFinite(m)||q(.9)-q(.1)>5||m< -110||i&&(typeof noise!=='number'||m-noise<10))return '!'
+return m
+}
+function tick(){
+let t=(performance.now()-start)/1000
+if(t-last>2||ac.state!=='running'||stream.getAudioTracks()[0].readyState!=='live')return finish(false)
+last=t
+if(t>=992)return finish(true)
+$('clock').textContent=time(t);$('bar').value=t
+let i=Math.min(16,Math.max(0,1+Math.floor((t-15)/60))),u=i?(i-1)*60+30:3,end=u+(i?25:7)
+let sampling=t>=u&&t<end
+if(sampling)bins[i].push([level,peak])
+if(t>=end&&series[i]===undefined){series[i]=score(bins[i],i,series[0]);render()}
+if(active!==i){active=i;render()}
+$('phase').textContent=t>=977?'Ausklang':names[i]+(sampling?' · Messung läuft':t<u?' · gleich':' · erfasst')
+}
+$('take').onclick=()=>{
+if(busy)return finish(false)
+if(!an||!Number.isFinite(level))return
+if(data[key()]&&!confirm('Diese Reihe ersetzen? Erst nach Bestätigung das Video starten.'))return
+series=data[key()]={proc,unknown};busy=true;bins=names.map(()=>[]);last=0;start=performance.now()
+$('msg').textContent='Videozeit regelmäßig abgleichen. Safari im Vordergrund lassen.'
+render();timer=setInterval(tick,100)
+navigator.wakeLock?.request('screen').then(l=>{if(busy)lock=l;else l.release()}).catch(()=>{})
+}
+$('seat').onchange=$('run').onchange=render
+$('export').onclick=()=>{
+let lines=['Platz und Messreihe;Signal;dBFS;Vollständig']
+for(let [k,v] of Object.entries(data))names.forEach((n,i)=>lines.push([k,n,String(v[i]??'').replace('.',','),v.done?'ja':'nein'].join(';')))
+let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\n')],{type:'text/csv'}));a.download='SoundCal.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&an)busy?finish(false):stop()});render()
+</script></html>
